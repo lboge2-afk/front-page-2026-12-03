@@ -8,6 +8,6 @@
   },
   "scripts": {
     "start": "node main.ts",
-    "render": "node render.mjs"
+    "render": "python3 render.py"
   }
 }
