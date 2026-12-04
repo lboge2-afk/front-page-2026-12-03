@@ -125,11 +125,37 @@ function setPx(x, y, c) {
   px[o + 2] = c[2];
 }
 
-// Thick straight segment: every pixel whose distance to the segment is
-// at most w/2. Squared distances only, no sqrt.
+// Blend a colour over the pixel at (x, y) with coverage a in [0, 1].
+// Used for 1 px antialiasing on strokes and circles: diagonal and curved
+// edges get a soft step instead of a stair-step, so the vector font reads
+// as clean typography instead of wobbly handwriting. Deterministic.
+function blendPx(x, y, c, a) {
+  if (a <= 0) return;
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  if (xi < 0 || xi >= W || yi < 0 || yi >= H) return;
+  const o = (yi * W + xi) * 3;
+  if (a >= 1) {
+    px[o] = c[0];
+    px[o + 1] = c[1];
+    px[o + 2] = c[2];
+    return;
+  }
+  const b = 1 - a;
+  px[o] = Math.round(px[o] * b + c[0] * a);
+  px[o + 1] = Math.round(px[o + 1] * b + c[1] * a);
+  px[o + 2] = Math.round(px[o + 2] * b + c[2] * a);
+}
+
+// Thick straight segment with 1 px antialiased edges: full coverage up to
+// r - 0.5, then a linear ramp to r + 0.5. Squared distances only, except
+// the ramp itself (edge pixels only).
 function seg(x0, y0, x1, y1, w, c) {
   const r = w / 2;
-  const r2 = r * r;
+  const rIn = r - 0.5;
+  const rOut = r + 0.5;
+  const rIn2 = rIn * rIn;
+  const rOut2 = rOut * rOut;
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len2 = dx * dx + dy * dy;
@@ -144,7 +170,9 @@ function seg(x0, y0, x1, y1, w, c) {
       else if (t > 1) t = 1;
       const qx = x0 + t * dx - xx;
       const qy = y0 + t * dy - yy;
-      if (qx * qx + qy * qy <= r2) setPx(xx, yy, c);
+      const d2 = qx * qx + qy * qy;
+      if (d2 <= rIn2) setPx(xx, yy, c);
+      else if (d2 <= rOut2) blendPx(xx, yy, c, Math.max(0, Math.min(1, rOut - Math.sqrt(d2))));
     }
   }
 }
@@ -187,34 +215,51 @@ function fillPoly(pts, c) {
 }
 
 function circle(cx, cy, r, c) {
-  const r2 = r * r;
-  const x0 = Math.max(0, Math.floor(cx - r));
-  const y0 = Math.max(0, Math.floor(cy - r));
-  const x1 = Math.min(W - 1, Math.ceil(cx + r));
-  const y1 = Math.min(H - 1, Math.ceil(cy + r));
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const dx = x - cx;
-      const dy = y - cy;
-      if (dx * dx + dy * dy <= r2) setPx(x, y, c);
-    }
-  }
-}
-
-// Ring (circle outline) of width w.
-function ring(cx, cy, r, w, c) {
-  const ro = r + w / 2;
-  const ri = Math.max(0, r - w / 2);
-  const x0 = Math.max(0, Math.floor(cx - ro));
-  const y0 = Math.max(0, Math.floor(cy - ro));
-  const x1 = Math.min(W - 1, Math.ceil(cx + ro));
-  const y1 = Math.min(H - 1, Math.ceil(cy + ro));
+  const rIn = r - 0.5;
+  const rOut = r + 0.5;
+  const rIn2 = rIn * rIn;
+  const rOut2 = rOut * rOut;
+  const x0 = Math.max(0, Math.floor(cx - rOut));
+  const y0 = Math.max(0, Math.floor(cy - rOut));
+  const x1 = Math.min(W - 1, Math.ceil(cx + rOut));
+  const y1 = Math.min(H - 1, Math.ceil(cy + rOut));
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       const dx = x - cx;
       const dy = y - cy;
       const d2 = dx * dx + dy * dy;
-      if (d2 <= ro * ro && d2 >= ri * ri) setPx(x, y, c);
+      if (d2 <= rIn2) setPx(x, y, c);
+      else if (d2 <= rOut2) blendPx(x, y, c, Math.max(0, Math.min(1, rOut - Math.sqrt(d2))));
+    }
+  }
+}
+
+// Ring (circle outline) of width w, antialiased on both edges.
+function ring(cx, cy, r, w, c) {
+  const ro = r + w / 2;
+  const ri = Math.max(0, r - w / 2);
+  const roIn = ro - 0.5;
+  const roOut = ro + 0.5;
+  const riIn = ri - 0.5;
+  const riOut = ri + 0.5;
+  const x0 = Math.max(0, Math.floor(cx - roOut));
+  const y0 = Math.max(0, Math.floor(cy - roOut));
+  const x1 = Math.min(W - 1, Math.ceil(cx + roOut));
+  const y1 = Math.min(H - 1, Math.ceil(cy + roOut));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= riIn * riIn) continue;
+      if (d2 >= roOut * roOut) continue;
+      if (d2 <= roIn * roIn && d2 >= riOut * riOut) {
+        setPx(x, y, c);
+      } else if (d2 > roIn * roIn) {
+        blendPx(x, y, c, Math.max(0, Math.min(1, roOut - Math.sqrt(d2))));
+      } else {
+        blendPx(x, y, c, Math.max(0, Math.min(1, Math.sqrt(d2) - riIn)));
+      }
     }
   }
 }
@@ -248,177 +293,185 @@ fillRect(0, 0, W, H, PAPER);
 // Every glyph is a list of strokes; every stroke is a polyline of [x, y]
 // points on a 7-wide grid: cap height y 0..10, baseline y 10, x-height
 // y 3.5..10, descenders to y 13. Drawn as smooth strokes, never blocks.
+//
+// Geometry discipline (this is what v2 got wrong): vertical stems sit at
+// x = 0.75 and x = 5.25, inset from the cell edges so neighbouring letters
+// never touch; curves are symmetric arcs with evenly spaced points (a
+// lopsided "0" or "3" reads as a blob); the "9" is a closed loop on TOP
+// with a stem dropping down the right side (v2 drew the loop mid-height,
+// so "1950" read as "1a50"); strokes are 1.35 * scale, thin enough that
+// joints do not bulge. Rendered antialiased by seg().
 
 const FONT = {
-  A: [[[0, 10], [3, 0], [6, 10]], [[1.6, 6.5], [4.4, 6.5]]],
+  A: [[[0.75, 10], [3, 0], [5.25, 10]], [[1.8, 6.5], [4.2, 6.5]]],
   B: [
-    [[0, 0], [0, 10]],
-    [[0, 0], [3.8, 0], [5.3, 1.5], [5.3, 3.5], [3.8, 5], [0, 5]],
-    [[0, 5], [3.8, 5], [5.3, 6.5], [5.3, 8.5], [3.8, 10], [0, 10]],
+    [[0.75, 0], [0.75, 10]],
+    [[0.75, 0], [3.5, 0], [5.25, 1.2], [5.25, 3.8], [3.5, 5], [0.75, 5]],
+    [[0.75, 5], [3.5, 5], [5.25, 6.2], [5.25, 8.8], [3.5, 10], [0.75, 10]],
   ],
-  C: [[[5.5, 1.5], [4, 0], [1.5, 0], [0, 1.5], [0, 8.5], [1.5, 10], [4, 10], [5.5, 8.5]]],
+  C: [[[5.25, 1.8], [3.8, 0], [2, 0], [0.75, 1.2], [0.75, 8.8], [2, 10], [3.8, 10], [5.25, 8.2]]],
   D: [
-    [[0, 0], [0, 10]],
-    [[0, 0], [3.8, 0], [6, 2], [6, 8], [3.8, 10], [0, 10]],
+    [[0.75, 0], [0.75, 10]],
+    [[0.75, 0], [3.6, 0], [5.25, 1.8], [5.25, 8.2], [3.6, 10], [0.75, 10]],
   ],
   E: [
-    [[5.5, 0], [0, 0], [0, 10], [5.5, 10]],
-    [[0, 5], [4, 5]],
+    [[5.25, 0], [0.75, 0], [0.75, 10], [5.25, 10]],
+    [[0.75, 5], [3.8, 5]],
   ],
   F: [
-    [[5.5, 0], [0, 0], [0, 10]],
-    [[0, 5], [4, 5]],
+    [[5.25, 0], [0.75, 0], [0.75, 10]],
+    [[0.75, 5], [3.8, 5]],
   ],
   G: [
-    [[5.5, 1.5], [4, 0], [1.5, 0], [0, 1.5], [0, 8.5], [1.5, 10], [4, 10], [5.5, 8.5], [5.5, 5], [3, 5]],
+    [[5.25, 1.8], [3.8, 0], [2, 0], [0.75, 1.2], [0.75, 8.8], [2, 10], [3.8, 10], [5.25, 8.2], [5.25, 5], [3, 5]],
   ],
   H: [
-    [[0, 0], [0, 10]],
-    [[6, 0], [6, 10]],
-    [[0, 5], [6, 5]],
+    [[0.75, 0], [0.75, 10]],
+    [[5.25, 0], [5.25, 10]],
+    [[0.75, 5], [5.25, 5]],
   ],
   I: [
     [[3, 0], [3, 10]],
-    [[0.5, 0], [5.5, 0]],
-    [[0.5, 10], [5.5, 10]],
+    [[0.75, 0], [5.25, 0]],
+    [[0.75, 10], [5.25, 10]],
   ],
-  J: [[[5.5, 0], [5.5, 8.5], [4, 10], [1.5, 10], [0, 8.5]]],
+  J: [[[5.25, 0], [5.25, 8], [4, 10], [2, 10], [0.75, 8.5]]],
   K: [
-    [[0, 0], [0, 10]],
-    [[5.5, 0], [0, 5], [5.5, 10]],
+    [[0.75, 0], [0.75, 10]],
+    [[5.25, 0], [0.75, 5], [5.25, 10]],
   ],
-  L: [[[0, 0], [0, 10], [5.5, 10]]],
-  M: [[[0, 10], [0, 0], [3, 5], [6, 0], [6, 10]]],
-  N: [[[0, 10], [0, 0], [6, 10], [6, 0]]],
-  O: [[[3, 0], [1, 1], [0, 3], [0, 7], [1, 9], [3, 10], [5, 9], [6, 7], [6, 3], [5, 1], [3, 0]]],
-  P: [[[0, 10], [0, 0], [3.8, 0], [5.5, 1.5], [5.5, 3.5], [3.8, 5.2], [0, 5.2]]],
+  L: [[[0.75, 0], [0.75, 10], [5.25, 10]]],
+  M: [[[0.75, 10], [0.75, 0], [3, 5], [5.25, 0], [5.25, 10]]],
+  N: [[[0.75, 10], [0.75, 0], [5.25, 10], [5.25, 0]]],
+  O: [[[3, 0], [1.4, 0.8], [0.75, 2.8], [0.75, 7.2], [1.4, 9.2], [3, 10], [4.6, 9.2], [5.25, 7.2], [5.25, 2.8], [4.6, 0.8], [3, 0]]],
+  P: [[[0.75, 10], [0.75, 0], [3.6, 0], [5.25, 1.4], [5.25, 3.6], [3.6, 5], [0.75, 5]]],
   Q: [
-    [[3, 0], [1, 1], [0, 3], [0, 7], [1, 9], [3, 10], [5, 9], [6, 7], [6, 3], [5, 1], [3, 0]],
-    [[4, 7], [6.5, 10.5]],
+    [[3, 0], [1.4, 0.8], [0.75, 2.8], [0.75, 7.2], [1.4, 9.2], [3, 10], [4.6, 9.2], [5.25, 7.2], [5.25, 2.8], [4.6, 0.8], [3, 0]],
+    [[4.2, 6.8], [5.8, 10]],
   ],
   R: [
-    [[0, 10], [0, 0], [3.8, 0], [5.5, 1.5], [5.5, 3.5], [3.8, 5.2], [0, 5.2]],
-    [[3.8, 5.2], [6, 10]],
+    [[0.75, 10], [0.75, 0], [3.6, 0], [5.25, 1.4], [5.25, 3.6], [3.6, 5], [0.75, 5]],
+    [[3.6, 5], [5.5, 10]],
   ],
   S: [
-    [[5.5, 1.5], [4, 0], [1.5, 0], [0, 1.5], [0, 3.5], [1.5, 5], [4, 5], [6, 6.5], [6, 8.5], [4.5, 10], [1.5, 10], [0, 8.5]],
+    [[5.25, 1.8], [3.8, 0], [2, 0], [0.75, 1.4], [0.75, 3.4], [2, 5], [4, 5], [5.25, 6.4], [5.25, 8.6], [3.8, 10], [2, 10], [0.75, 8.6]],
   ],
   T: [
-    [[0, 0], [6, 0]],
+    [[0.75, 0], [5.25, 0]],
     [[3, 0], [3, 10]],
   ],
-  U: [[[0, 0], [0, 8], [1.5, 10], [4.5, 10], [6, 8], [6, 0]]],
-  V: [[[0, 0], [3, 10], [6, 0]]],
-  W: [[[0, 0], [1.5, 10], [3, 5], [4.5, 10], [6, 0]]],
+  U: [[[0.75, 0], [0.75, 8], [1.8, 10], [4.2, 10], [5.25, 8], [5.25, 0]]],
+  V: [[[0.75, 0], [3, 10], [5.25, 0]]],
+  W: [[[0.75, 0], [1.8, 10], [3, 5.5], [4.2, 10], [5.25, 0]]],
   X: [
-    [[0, 0], [6, 10]],
-    [[6, 0], [0, 10]],
+    [[0.75, 0], [5.25, 10]],
+    [[5.25, 0], [0.75, 10]],
   ],
   Y: [
-    [[0, 0], [3, 5], [6, 0]],
+    [[0.75, 0], [3, 5], [5.25, 0]],
     [[3, 5], [3, 10]],
   ],
-  Z: [[[0, 0], [6, 0], [0, 10], [6, 10]]],
+  Z: [[[0.75, 0], [5.25, 0], [0.75, 10], [5.25, 10]]],
   a: [
-    [[4.5, 3.5], [2.5, 3.5], [1, 5], [1, 8], [2.5, 10], [4.5, 10], [6, 8.5], [6, 5], [4.5, 3.5]],
-    [[6, 3.5], [6, 10]],
+    [[4.6, 3.5], [2.8, 3.5], [1.4, 4.8], [1.4, 8], [2.8, 10], [4.6, 10], [5.6, 8.8], [5.6, 5.2], [4.6, 3.5]],
+    [[5.6, 3.5], [5.6, 10]],
   ],
   b: [
     [[1, 0], [1, 10]],
-    [[1, 6], [3.5, 3.8], [5, 5.2], [5, 8], [3.5, 10], [1, 10]],
+    [[1, 6.5], [2.8, 3.8], [4.6, 4.8], [4.8, 8], [3.2, 10], [1, 10]],
   ],
-  c: [[[5.5, 5.5], [4, 3.5], [2, 3.5], [1, 5], [1, 8.5], [2, 10], [4, 10], [5.5, 8.5]]],
+  c: [[[5.4, 5.5], [4, 3.5], [2.2, 3.5], [1.2, 4.8], [1.2, 8.5], [2.2, 10], [4, 10], [5.4, 8.5]]],
   d: [
     [[5, 0], [5, 10]],
-    [[5, 6], [2.5, 3.8], [1, 5.2], [1, 8], [2.5, 10], [5, 10]],
+    [[5, 6.5], [3.2, 3.8], [1.4, 4.8], [1.2, 8], [2.8, 10], [5, 10]],
   ],
   e: [
-    [[5.5, 8.5], [4, 10], [2, 10], [0.5, 8.5], [0.5, 6], [2, 3.5], [4, 3.5], [5.5, 5], [5.5, 6.8], [0.5, 6.8]],
+    [[5.4, 8.5], [4, 10], [2.2, 10], [1, 8.5], [1, 6], [2.2, 3.5], [4, 3.5], [5.4, 5], [5.4, 6.5], [1, 6.5]],
   ],
   f: [
-    [[1.2, 10], [1.2, 2.5], [2.2, 1], [4.2, 1]],
-    [[0.5, 6], [3.8, 6]],
+    [[1.4, 10], [1.4, 2.5], [2.4, 1], [4.2, 1]],
+    [[0.6, 6], [3.8, 6]],
   ],
   g: [
-    [[4.5, 3.5], [2.5, 3.5], [1, 5], [1, 8], [2.5, 10], [4.5, 10], [6, 8.5], [6, 5.5]],
-    [[6, 8.5], [6, 11], [4.5, 13], [2, 13], [1, 11.5]],
+    [[4.6, 3.5], [2.8, 3.5], [1.4, 4.8], [1.4, 8], [2.8, 10], [4.6, 10], [5.6, 8.8], [5.6, 5.5]],
+    [[5.6, 8.8], [5.6, 11], [4.4, 13], [2.2, 13], [1.2, 11.5]],
   ],
   h: [
     [[1, 0], [1, 10]],
-    [[1, 6.5], [2.5, 3.8], [4.5, 4], [5.5, 5.5], [5.5, 10]],
+    [[1, 6.5], [2.4, 3.8], [4.4, 4], [5.4, 5.5], [5.4, 10]],
   ],
   i: [
     [[3, 4], [3, 10]],
-    [[2.6, 1.2], [3.4, 1.2]],
+    [[2.6, 1.4], [3.4, 1.4]],
   ],
   j: [
-    [[4, 4], [4, 11], [2.5, 13], [1, 12]],
-    [[3.6, 1.2], [4.4, 1.2]],
+    [[4, 4], [4, 11], [2.6, 13], [1.2, 12]],
+    [[3.6, 1.4], [4.4, 1.4]],
   ],
   k: [
     [[1, 0], [1, 10]],
-    [[5.5, 3.8], [1, 6.8], [5.5, 10]],
+    [[5.4, 3.8], [1, 6.8], [5.4, 10]],
   ],
   l: [[[3, 0], [3, 10]]],
   m: [
-    [[0.5, 10], [0.5, 4], [2, 3.5], [3.2, 5], [3.2, 10]],
-    [[3.2, 5], [4.5, 3.5], [5.8, 5], [5.8, 10]],
+    [[0.6, 10], [0.6, 4], [2, 3.5], [3.2, 5], [3.2, 10]],
+    [[3.2, 5], [4.5, 3.5], [5.6, 5], [5.6, 10]],
   ],
-  n: [[[1, 10], [1, 4], [2.5, 3.5], [4.5, 4], [5.5, 5.5], [5.5, 10]]],
-  o: [[[3, 3.5], [1.5, 4.5], [1, 6.5], [1.5, 9], [3, 10], [4.5, 9], [5, 6.5], [4.5, 4.5], [3, 3.5]]],
+  n: [[[1, 10], [1, 4], [2.4, 3.5], [4.4, 4], [5.4, 5.5], [5.4, 10]]],
+  o: [[[3, 3.5], [1.6, 4.4], [1, 6.5], [1.6, 9], [3, 10], [4.4, 9], [5, 6.5], [4.4, 4.4], [3, 3.5]]],
   p: [
     [[1, 3.5], [1, 13]],
-    [[1, 6], [3.5, 3.8], [5, 5.2], [5, 8], [3.5, 10], [1, 10]],
+    [[1, 6.5], [2.8, 3.8], [4.6, 4.8], [4.8, 8], [3.2, 10], [1, 10]],
   ],
   q: [
     [[5, 3.5], [5, 13]],
-    [[5, 6], [2.5, 3.8], [1, 5.2], [1, 8], [2.5, 10], [5, 10]],
+    [[5, 6.5], [3.2, 3.8], [1.4, 4.8], [1.2, 8], [2.8, 10], [5, 10]],
   ],
   r: [
     [[1, 10], [1, 4]],
-    [[1, 6.5], [2.5, 3.8], [4.5, 3.8], [5.5, 5.5]],
+    [[1, 6.5], [2.4, 3.8], [4.4, 3.8], [5.4, 5.5]],
   ],
   s: [
-    [[5, 5], [3.5, 3.5], [1.5, 3.5], [0.5, 5], [0.5, 6.2], [1.5, 7], [4, 7], [5.5, 8], [5.5, 9.5], [4, 10], [2, 10], [0.5, 8.5]],
+    [[5, 5], [3.6, 3.5], [1.6, 3.5], [0.8, 4.8], [0.8, 6], [1.8, 7], [4, 7], [5.2, 8], [5.2, 9.2], [3.8, 10], [2, 10], [0.8, 8.8]],
   ],
   t: [
     [[3, 0], [3, 10]],
-    [[1, 6], [5.5, 6]],
+    [[1, 6], [5.4, 6]],
     [[3, 10], [5, 10]],
   ],
-  u: [[[1, 3.5], [1, 8.5], [2.5, 10], [4, 10], [5.5, 8.5], [5.5, 3.5]]],
-  v: [[[0.5, 3.5], [3, 10], [5.5, 3.5]]],
-  w: [[[0.5, 3.5], [1.5, 10], [3, 6.5], [4.5, 10], [5.5, 3.5]]],
+  u: [[[1, 3.5], [1, 8.5], [2.4, 10], [3.8, 10], [5.4, 8.5], [5.4, 3.5]]],
+  v: [[[0.8, 3.5], [3, 10], [5.2, 3.5]]],
+  w: [[[0.8, 3.5], [1.8, 10], [3, 6.5], [4.2, 10], [5.2, 3.5]]],
   x: [
-    [[1, 3.5], [5, 10]],
-    [[5, 3.5], [1, 10]],
+    [[1.2, 3.5], [4.8, 10]],
+    [[4.8, 3.5], [1.2, 10]],
   ],
   y: [
-    [[0.5, 3.5], [3, 9], [5.5, 3.5]],
-    [[3, 9], [3, 12], [1.5, 13]],
+    [[0.8, 3.5], [3, 9], [5.2, 3.5]],
+    [[3, 9], [3, 12], [1.6, 13]],
   ],
-  z: [[[0.5, 3.5], [5.5, 3.5], [0.5, 10], [5.5, 10]]],
-  "0": [[[3, 0], [1, 1], [0, 3], [0, 7], [1, 9], [3, 10], [5, 9], [6, 7], [6, 3], [5, 1], [3, 0]]],
+  z: [[[0.8, 3.5], [5.2, 3.5], [0.8, 10], [5.2, 10]]],
+  "0": [[[3, 0], [1.4, 0.8], [0.75, 2.8], [0.75, 7.2], [1.4, 9.2], [3, 10], [4.6, 9.2], [5.25, 7.2], [5.25, 2.8], [4.6, 0.8], [3, 0]]],
   "1": [
-    [[1.5, 2.5], [3, 0], [3, 10]],
-    [[0.5, 10], [5.5, 10]],
+    [[1.6, 2.5], [3, 0], [3, 10]],
+    [[0.8, 10], [5.2, 10]],
   ],
-  "2": [[[0.5, 2], [2, 0], [4.5, 0], [5.5, 2], [5.5, 4], [3, 7], [0.5, 10], [5.5, 10]]],
-  "3": [[[0.5, 1.5], [2, 0], [4.5, 0], [5.5, 1.5], [5.5, 3.5], [4, 5], [5.5, 6.5], [5.5, 8.5], [4, 10], [2, 10], [0.5, 8.5]]],
+  "2": [[[0.8, 2], [2.2, 0], [4, 0], [5.2, 1.6], [5.2, 3.8], [3, 6.8], [0.8, 10], [5.2, 10]]],
+  "3": [[[0.8, 1.6], [2.2, 0], [4, 0], [5.2, 1.4], [5.2, 3.6], [4, 5], [5.2, 6.4], [5.2, 8.6], [4, 10], [2.2, 10], [0.8, 8.6]]],
   "4": [
-    [[0, 7], [4.5, 0], [4.5, 10]],
-    [[0, 7], [5.5, 7]],
+    [[0.8, 7], [4.4, 0], [4.4, 10]],
+    [[0.8, 7], [5.4, 7]],
   ],
-  "5": [[[5.5, 0], [0.5, 0], [0.5, 4], [4, 4], [5.5, 5.5], [5.5, 8.5], [4, 10], [1.5, 10], [0.5, 8.5]]],
-  "6": [[[5, 1], [3.5, 0], [1, 1.5], [0, 4], [0, 8], [1.5, 10], [4, 10], [5.5, 8], [5.5, 6], [4, 4.5], [2, 4.5], [0.5, 6]]],
-  "7": [[[0.5, 0], [5.5, 0], [3, 10]]],
+  "5": [[[5.2, 0], [0.8, 0], [0.8, 4], [3.8, 4], [5.2, 5.4], [5.2, 8.6], [4, 10], [1.8, 10], [0.8, 8.6]]],
+  "6": [[[4.8, 1], [3.4, 0], [1.6, 1], [0.8, 3.2], [0.8, 7.4], [1.6, 9.4], [3, 10], [4.4, 9.4], [5.2, 7.6], [5.2, 6], [4.2, 4.8], [2.4, 4.8], [1.2, 6.2]]],
+  "7": [[[0.8, 0], [5.2, 0], [3, 10]]],
   "8": [
-    [[3, 0], [1, 1.5], [0.5, 3], [1, 4.5], [3, 5], [5, 4.5], [5.5, 3], [5, 1.5], [3, 0]],
-    [[3, 5], [1, 6], [0.5, 8], [1.5, 10], [4.5, 10], [5.5, 8], [5, 6], [3, 5]],
+    [[3, 0], [1.4, 1], [0.8, 2.8], [1.4, 4.6], [3, 5], [4.6, 4.6], [5.2, 2.8], [4.6, 1], [3, 0]],
+    [[3, 5], [1.4, 6], [0.8, 8], [1.6, 10], [4.4, 10], [5.2, 8], [4.6, 6], [3, 5]],
   ],
   "9": [
-    [[0.5, 6], [1.5, 4], [3.5, 3.5], [5, 4.5], [5.5, 6.5], [4, 8.5], [2, 8.5], [0.5, 7]],
-    [[5.5, 6.5], [5.5, 10], [4, 10], [2.5, 10]],
+    [[3, 0.2], [1.5, 1], [0.9, 2.8], [1.5, 4.6], [3, 5.2], [4.5, 4.6], [5.1, 2.8], [4.5, 1], [3, 0.2]],
+    [[5.1, 2.8], [5.1, 8.2], [4.2, 10], [2.8, 10]],
   ],
   " ": [],
   ".": [[[2.5, 9.2], [3.5, 9.2]]],
@@ -465,8 +518,8 @@ const FONT = {
     [[1, 5], [5, 5]],
   ],
   $: [
-    [[5.5, 1.5], [4, 0], [1.5, 0], [0, 1.5], [0, 3.5], [1.5, 5], [4, 5], [6, 6.5], [6, 8.5], [4.5, 10], [1.5, 10], [0, 8.5]],
-    [[3, -0.8], [3, 10.8]],
+    [[5.25, 1.8], [3.8, 0], [2, 0], [0.75, 1.4], [0.75, 3.4], [2, 5], [4, 5], [5.25, 6.4], [5.25, 8.6], [3.8, 10], [2, 10], [0.75, 8.6]],
+    [[3, -0.5], [3, 10.5]],
   ],
   "·": [[[2.5, 5.5], [3.5, 5.5]]],
   "—": [[[0, 5], [6, 5]]],
@@ -496,7 +549,7 @@ function textWidth(text, scale) {
 function drawGlyph(ch, x, y, scale, color) {
   const g = FONT[ch];
   assert(g !== undefined, `missing glyph for ${JSON.stringify(ch)}`);
-  const w = Math.max(1, scale * 1.5);
+  const w = Math.max(1, scale * 1.35);
   for (const stroke of g) {
     for (let i = 0; i + 1 < stroke.length; i++) {
       seg(
@@ -712,10 +765,18 @@ function illoNvidia(x, y, w, h) {
   for (let i = 0; i < 4; i++) {
     fillRect(x + w * (0.1 + i * 0.09), y + h * 0.6, w * 0.03, h * 0.3, [200, 195, 180]);
   }
-  // Chip.
+  // Chip. The "AI" label used to sit at y 0.42h, where the top-right
+  // callout covers it; instead the chip carries circuit traces on its
+  // lower half, below the callout zone (y > 40).
   fillRect(x + w * 0.58, y + h * 0.3, w * 0.34, h * 0.45, [20, 90, 40]);
   fillRect(x + w * 0.62, y + h * 0.36, w * 0.26, h * 0.33, [40, 160, 70]);
-  drawText("AI", x + w * 0.66, y + h * 0.42, 1.9, WHITE);
+  for (const [tx, ty] of [
+    [0.66, 0.64], [0.8, 0.68], [0.68, 0.72],
+  ]) {
+    circle(x + w * tx, y + h * ty, 1.8, WHITE);
+  }
+  seg(x + w * 0.66, y + h * 0.64, x + w * 0.8, y + h * 0.68, 1.5, WHITE);
+  seg(x + w * 0.8, y + h * 0.68, x + w * 0.68, y + h * 0.72, 1.5, WHITE);
   for (let i = 0; i < 4; i++) {
     fillRect(x + w * (0.6 + i * 0.085), y + h * 0.22, w * 0.045, h * 0.08, GOLD);
     fillRect(x + w * (0.6 + i * 0.085), y + h * 0.75, w * 0.045, h * 0.08, GOLD);
@@ -833,6 +894,11 @@ function illoGaza(x, y, w, h) {
 }
 
 // 10. Europa Clipper — space, Earth arc, probe.
+// v2 drew the Earth as a full circle centred below the box, so it bled
+// past the illustration into the tag and headline. The arc is now a
+// polygon clipped to the box: the top cap of the circle, closed along
+// the box bottom edge. Spacecraft and trajectory stay left of the
+// top-right callout zone (x > w - 82).
 function illoEuropa(x, y, w, h) {
   fillRect(x, y, w, h, NAVY);
   // Stars.
@@ -841,21 +907,30 @@ function illoEuropa(x, y, w, h) {
     [0.12, 0.55], [0.6, 0.4], [0.9, 0.55], [0.45, 0.62], [0.75, 0.75], [0.25, 0.8],
   ];
   for (const s of stars) circle(x + w * s[0], y + h * s[1], 1.6, WHITE);
-  // Earth arc bottom-left, kept inside the box.
-  circle(x + w * 0.25, y + h * 1.02, h * 0.42, [50, 120, 200]);
-  circle(x + w * 0.14, y + h * 0.82, h * 0.1, [80, 170, 90]);
-  circle(x + w * 0.38, y + h * 0.9, h * 0.09, [80, 170, 90]);
-  // Dashed trajectory.
-  for (let i = 0; i < 10; i++) {
-    const t = i / 10;
-    circle(x + w * (0.28 + t * 0.42), y + h * (0.72 - t * 0.32), 2, GOLD);
+  // Earth arc bottom-left: top cap of a circle, clipped to the box.
+  const ecx = x + w * 0.25;
+  const ecy = y + h * 1.05;
+  const er = h * 0.45;
+  const arc = [];
+  for (let a = 200; a <= 340; a += 10) {
+    const rad = (a * Math.PI) / 180;
+    arc.push([ecx + Math.cos(rad) * er, ecy + Math.sin(rad) * er]);
   }
-  // Spacecraft: body + solar panels, left of the callout.
-  fillRect(x + w * 0.42, y + h * 0.36, w * 0.16, h * 0.1, [220, 220, 225]);
-  fillRect(x + w * 0.3, y + h * 0.38, w * 0.12, h * 0.06, [40, 80, 160]);
-  fillRect(x + w * 0.58, y + h * 0.38, w * 0.12, h * 0.06, [40, 80, 160]);
-  circle(x + w * 0.5, y + h * 0.41, h * 0.03, GOLD);
-  tri(x + w * 0.58, y + h * 0.36, x + w * 0.68, y + h * 0.41, x + w * 0.58, y + h * 0.46, [180, 180, 190]);
+  arc.push([ecx + er * 0.94, y + h], [ecx - er * 0.94, y + h]);
+  fillPoly(arc, [50, 120, 200]);
+  circle(x + w * 0.18, y + h * 0.88, h * 0.075, [80, 170, 90]);
+  circle(x + w * 0.36, y + h * 0.92, h * 0.07, [80, 170, 90]);
+  // Dashed trajectory, ending at the spacecraft.
+  for (let i = 0; i < 8; i++) {
+    const t = i / 7;
+    circle(x + w * (0.28 + t * 0.18), y + h * (0.72 - t * 0.3), 2, GOLD);
+  }
+  // Spacecraft: body + solar panels, clear of the callout.
+  fillRect(x + w * 0.3, y + h * 0.36, w * 0.16, h * 0.1, [220, 220, 225]);
+  fillRect(x + w * 0.18, y + h * 0.38, w * 0.12, h * 0.06, [40, 80, 160]);
+  fillRect(x + w * 0.46, y + h * 0.38, w * 0.1, h * 0.06, [40, 80, 160]);
+  circle(x + w * 0.38, y + h * 0.41, h * 0.03, GOLD);
+  tri(x + w * 0.46, y + h * 0.36, x + w * 0.56, y + h * 0.41, x + w * 0.46, y + h * 0.46, [180, 180, 190]);
 }
 
 // 11. Kim train — night, moon, mountains, green train.
@@ -957,21 +1032,21 @@ const SCENES = [
   {
     n: 4, tag: "US · TECH", tagColor: PURPLE,
     headline: "Huang grilled on China chips",
-    body: "Nvidia chief admits his chips were smuggled into China for the first time.",
+    body: "Nvidia chief admits his chips were smuggled to China.",
     source: "REUTERS · SENATE", status: "CONFIRMED",
     callout: ["3", "HOURS"], calloutColor: PURPLE, pin: [-77, 39], big: false,
   },
   {
     n: 5, tag: "WORLD · CLIMATE", tagColor: TEAL,
-    headline: "UN: strongest El Nino since 1950",
-    body: "WMO sees it peaking in Dec-Jan and lasting into March at least.",
+    headline: "Strongest El Nino since 1950",
+    body: "WMO sees it peaking in Dec-Jan, lasting into March.",
     source: "WMO · BBC · REUTERS", status: "OFFICIAL",
     callout: ["RECORD", ""], calloutColor: TEAL, pin: [-150, 0], big: false,
   },
   {
     n: 6, tag: "NEPAL · DISASTER", tagColor: RUST,
     headline: "Nepal declares 3,915 flood dead",
-    body: "3,915 Nepalis lost in the August floods are now counted among the dead.",
+    body: "3,915 lost in the August floods now counted dead.",
     source: "REUTERS · CNN", status: "CONFIRMED",
     callout: ["3,915", "DEAD"], calloutColor: RUST, pin: [90, 34], big: false,
   },
@@ -985,7 +1060,7 @@ const SCENES = [
   {
     n: 8, tag: "AFRICA · HUNGER", tagColor: GREEN,
     headline: "UN famine warning for three nations",
-    body: "Guterres seeks $2.8bn to stop hunger in the Horn of Africa and Sudan.",
+    body: "Guterres seeks $2.8bn to stop hunger in the Horn and Sudan.",
     source: "UN · AL JAZEERA", status: "OFFICIAL",
     callout: ["$2.8BN", "APPEAL"], calloutColor: GREEN, pin: [30, 13], big: false,
   },
@@ -999,21 +1074,21 @@ const SCENES = [
   {
     n: 10, tag: "SPACE · SCIENCE", tagColor: NAVY,
     headline: "Europa Clipper swings past Earth",
-    body: "Closest pass 20:14 UTC, 3,200 km over the Atlantic, on its way to Jupiter.",
+    body: "Closest pass 20:14 UTC, 3,200 km over the Atlantic.",
     source: "NASA · AP", status: "OFFICIAL",
     callout: ["3,200", "KM"], calloutColor: NAVY, pin: [-30, 15], big: false,
   },
   {
     n: 11, tag: "N. KOREA · DIPLOMACY", tagColor: GREEN,
     headline: "Kim Jong Un ends China state visit",
-    body: "Two days of talks with Xi; leaves Tianjin by special train.",
+    body: "Two days of talks with Xi in Tianjin; special train home.",
     source: "KCNA · XINHUA", status: "CONFIRMED",
     callout: ["BY TRAIN", ""], calloutColor: GREEN, pin: [115, 41], big: false,
   },
   {
     n: 12, tag: "MIDDLE EAST · CONFLICT", tagColor: RED,
     headline: "Navy chief killed in Saudi Arabia",
-    body: "States say exercise accident; Syrian officials blame Houthis.",
+    body: "Exercise accident, states say; Syrians blame Houthis.",
     source: "REUTERS · AP", status: "OFFICIAL",
     callout: ["4", "DEAD"], calloutColor: RED, pin: [46, 16], big: false,
   },
@@ -1035,38 +1110,48 @@ function drawBadge(n, cx, cy, r, scale) {
 }
 
 // Callout box: big value over a small label, on a flat colour.
+// v2 crammed value + label into the box so the label touched the value
+// (and a comma's descender in "3,200" ran into "KM"): the value scale
+// drops when a comma is present, the gap is 4, and a descender allowance
+// is counted in the total before centring.
 function drawCallout(callout, color, x, y, w, h) {
   fillRect(x, y, w, h, color);
   const [value, label] = callout;
   if (label === "") {
-    const s = value.length > 6 ? 1.3 : 1.8;
+    const s = value.length > 5 ? 1.5 : 1.8;
     drawText(value, x + (w - textWidth(value, s)) / 2, y + (h - 10 * s) / 2, s, WHITE);
   } else {
-    const vs = value.length > 5 ? 1.5 : 2.0;
+    const vs = value.length > 5 ? 1.5 : value.includes(",") ? 1.7 : 2.0;
     const ls = 0.95;
-    const total = 10 * vs + 2 + 10 * ls;
+    const desc = value.includes(",") ? 3 : 0; // comma tail dips below the baseline
+    const total = 10 * vs + 4 + 10 * ls + desc;
     let ty = y + (h - total) / 2;
     drawText(value, x + (w - textWidth(value, vs)) / 2, ty, vs, WHITE);
-    ty += 10 * vs + 2;
+    ty += 10 * vs + 4;
     drawText(label, x + (w - textWidth(label, ls)) / 2, ty, ls, WHITE);
   }
 }
 
 // One numbered scene. big = row A (large), small = rows B/C.
+// v2 packed the box to the last pixel (source line ended 0.25 px from the
+// box edge) and let headline line 1 run to the full box width, so words
+// touched the edge: the illustration is shorter now, headlines keep an
+// 8 px right margin, bodies keep 4 px, and small scenes cap at 2 body
+// lines so the source line has real air under it.
 function drawScene(s, x, y, w, h) {
   const big = s.big;
-  const illoH = big ? 132 : 74;
+  const illoH = big ? 124 : 66;
   const tagS = big ? 1.2 : 1.0;
-  const headS = big ? 1.8 : 1.4;
-  const bodyS = big ? 1.2 : 0.95;
+  const headS = big ? 1.7 : 1.3;
+  const bodyS = big ? 1.15 : 0.9;
   const srcS = big ? 0.95 : 0.85;
   const tagY = y + illoH + 6;
   const headY = tagY + 11 * tagS + 4;
-  const headLines = wrap(s.headline, w, headS, 2);
+  const headLines = wrap(s.headline, w - 8, headS, 2);
   const bodyY = headY + headLines.length * LINE_H * headS + 4;
-  const bodyLines = wrap(s.body, w, bodyS, 3);
+  const bodyLines = wrap(s.body, w - 4, bodyS, big ? 3 : 2);
   const srcY = bodyY + bodyLines.length * LINE_H * bodyS + 5;
-  assert(srcY + 11 * srcS <= y + h, `scene ${s.n} overflows its box`);
+  assert(srcY + 11 * srcS <= y + h - 6, `scene ${s.n} has less than 6 px bottom slack`);
 
   ILLOS[s.n - 1](x, y, w, illoH);
   // Badge top-left, callout inside the illustration.
@@ -1229,9 +1314,31 @@ for (const poly of CONTINENTS) {
   fillPoly(poly.map(([lo, la]) => project(lo, la)), [228, 214, 178]);
 }
 
-// Pins 1–13.
+// Pins 1–13. v2 put every pin on its true point, so the Middle East /
+// South Asia pins (2, 6, 7, 8, 9, 12) merged into one red blob. Pins in
+// a crowd are offset with a thin leader line back to a dot on the true
+// point; the offsets below were measured so no two pins sit closer than
+// 20 px to each other.
+const PIN_OFFSET = {
+  1: [0, -12],
+  2: [8, -16],
+  6: [6, -14],
+  7: [5, 12],
+  8: [-9, 12],
+  9: [-20, -10],
+  11: [7, -12],
+  12: [-2, 16],
+  13: [10, 12],
+};
 for (const s of SCENES) {
-  const [pxx, pyy] = project(s.pin[0], s.pin[1]);
+  const [tx, ty] = project(s.pin[0], s.pin[1]);
+  const off = PIN_OFFSET[s.n] || [0, 0];
+  const pxx = tx + off[0];
+  const pyy = ty + off[1];
+  if (off[0] !== 0 || off[1] !== 0) {
+    seg(tx, ty, pxx, pyy, 1.5, RED);
+    circle(tx, ty, 2, RED);
+  }
   circle(pxx, pyy, 5, RED);
   ring(pxx, pyy, 5, 1.5, WHITE);
   const t = String(s.n);
@@ -1271,7 +1378,7 @@ drawTextRight("16 MORE STORIES · ALL SOURCED", ALSO_X + ALSO_W - 6, ALSO_Y + 3,
 
 {
   const colW = 342;
-  const rowH = 12.5;
+  const rowH = 13;
   const top = ALSO_Y + 22;
   for (let i = 0; i < ALSO.length; i++) {
     const [n, place, head, outlet, status] = ALSO[i];
@@ -1280,17 +1387,22 @@ drawTextRight("16 MORE STORIES · ALL SOURCED", ALSO_X + ALSO_W - 6, ALSO_Y + 3,
     const rx = ALSO_X + col * (colW + 8);
     const ry = top + row * rowH;
     const numS = 0.95;
-    const bodyS = 0.95;
+    const headS = 0.9;
+    const outletS = 0.85;
     const right = ALSO_X + (col + 1) * colW + col * 8;
+    // Tag box left edge: tag width is text + padding on both sides. v2
+    // measured the gap to the tag's TEXT, so the outlet ended 5 px from
+    // the tag box and looked glued to it; the outlet must now stop a
+    // full 8 px short of the tag box itself.
+    const tagW = textWidth(status, 0.65) + 2 * 4 * 0.65;
+    const limit = right - tagW - 8;
     drawStatusTag(status, right, ry - 1, 0.65);
     drawText(`${n} ${place} `, rx, ry, numS, RED);
-    let bx = rx + textWidth(`${n} ${place} `, numS);
-    const avail = right - textWidth(status, 0.65) - 10 - bx;
-    drawText(head, bx, ry, bodyS, INK);
-    const headW = textWidth(head, bodyS);
-    drawText(outlet, bx + headW + 4, ry, bodyS, GRAY);
-    assert(bx + headW + 4 + textWidth(outlet, bodyS) <= right - textWidth(status, 0.65) - 10, `also row ${n} overflows`);
-    assert(avail > 0, `also row ${n} has no room`);
+    const bx = rx + textWidth(`${n} ${place} `, numS);
+    drawText(head, bx, ry, headS, INK);
+    const headW = textWidth(head, headS);
+    drawText(outlet, bx + headW + 4, ry, outletS, GRAY);
+    assert(bx + headW + 4 + textWidth(outlet, outletS) <= limit, `also row ${n} touches its status tag`);
   }
 }
 
