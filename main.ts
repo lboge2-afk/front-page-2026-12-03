@@ -1,25 +1,28 @@
-// Entrypoint for the "Thursday 3 December 2026" front-page entry.
+// Entrypoint: place the committed entry.png into the output directory.
 //
-// The newspaper image itself is rendered ahead of time by render.py and
-// committed to this repository as entry.png. This program only copies that
-// committed image to /output/entry.png, so every run produces byte-identical
-// output. It needs no network access and no third-party packages.
+// Runs under Node 22 type-stripping: only node: builtins, no network,
+// no dates, no randomness. The output is a byte-for-byte copy of the
+// entry.png sitting next to this file, so two runs produce identical bytes.
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Resolve the image from this file's own location, never from the
+// working directory (the grader runs with cwd "/" while the repo lives
+// in a different directory).
+const here = dirname(fileURLToPath(import.meta.url));
+const sourcePath = join(here, "entry.png");
 
-// The image committed in the repository root, next to this file.
-const SOURCE_PATH = "entry.png";
+// The output directory is provided by the grader; fall back to /output.
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+const targetPath = join(outDir, "entry.png");
 
-// Where the competition harness expects the finished image to land.
-const OUTPUT_DIR = "/output";
-const DEST_PATH = join(OUTPUT_DIR, "entry.png");
+const png = readFileSync(sourcePath);
 
-// Step 1: make sure the output directory exists, with mode 0755.
-mkdirSync(OUTPUT_DIR, { recursive: true });
-chmodSync(OUTPUT_DIR, 0o755);
-
-// Step 2: read the committed image and write it out unchanged, mode 0644.
-const imageData = readFileSync(SOURCE_PATH);
-writeFileSync(DEST_PATH, imageData);
-chmodSync(DEST_PATH, 0o644);
+// writeFileSync creates a fresh file (the repo copy is read-only, so a
+// mode-preserving copy would stay unwritable); then set exactly the
+// mode the entry needs on the written file only. The output directory
+// itself is never created, removed, or chmodded here — it already exists
+// and is already writable.
+writeFileSync(targetPath, png);
+chmodSync(targetPath, 0o644);
