@@ -1,0 +1,13 @@
+{
+  "name": "front-page-2026-12-03",
+  "private": true,
+  "type": "module",
+  "description": "Entry for make.fun bounty news-image-20261203: a newspaper front page for 3 December 2026.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node main.ts",
+    "render": "node render.mjs"
+  }
+}
