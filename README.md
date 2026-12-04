@@ -4,8 +4,15 @@ An entry for the make.fun bounty **"Sum up 3 December's world news in one image"
 (`news-image-20261203`).
 
 The program writes a single newspaper-style front page for Thursday 3 December
-2026 to `/output/entry.png`: a masthead, the day's lead story, and a grid of
-secondary stories, all rendered as a 1024×1024 PNG.
+2026 to `/output/entry.png`: a dark masthead, a "Thursday in numbers" strip,
+13 numbered stories with flat-vector editorial illustrations drawn in code
+(drawings, not photos), a pinned world map, a dense "also" list of 16 more
+dated stories, and a footer — all rendered as a 1024×1024 PNG.
+
+Every story on the page happened or was first reported on Thursday 3 December
+2026; each carries its source outlet and a status tag (CONFIRMED / OFFICIAL /
+REPORTED / CLAIM). Text is set in a hand-written single-stroke vector font, so
+the lettering is smooth typography, not a pixel font.
 
 ## Run
 
